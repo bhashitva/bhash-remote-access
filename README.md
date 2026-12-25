@@ -2,6 +2,10 @@
 
 The Windows home agent and laptop connector accept one session at a time. The laptop connector listens on loopback port 43389 for Windows Remote Desktop and remains available for subsequent connections. Bhash controls session admission and data transfer. BhashOpenSSL verifies a private CA, the home DNS identity and the exact peer certificate on each side using TLS 1.3. The home agent then opens TCP 3389 on its own loopback address. Windows still requires the desktop account's credentials.
 
+## Download and upgrade
+
+Download the Windows x64 ZIP and SHA-256 checksums from [GitHub Releases](https://github.com/bhashitva/bhash-remote-access/releases/latest). For an existing pair, stop both launchers and copy only `remote.exe` and `connect.ps1` from the extracted ZIP into each existing device folder. Keep all private credentials, certificate pins and role files unchanged; restart the home connector first. The same production executable supports both roles. The ZIP is an upgrade package, not a paired installation; build from source to create a new pair.
+
 ## Move the laptop package
 
 The paired folders are under `%LOCALAPPDATA%\RemoteAccess` on the home PC. Transfer only the **laptop** folder to the equivalent location on the travel laptop over an encrypted channel. Keep the folders private. Each contains an unencrypted device key and a separate SSH identity. Keep keys out of cloud-synced directories and chat. After confirming the copy, remove the extra laptop package from home. The certificates expire after one year. To replace a lost laptop, stop the agent and create a fresh pair in a new directory.
