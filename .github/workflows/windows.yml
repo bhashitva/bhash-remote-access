@@ -1,0 +1,38 @@
+name: Windows regression tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Build and verify loopback sessions
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git clone https://github.com/bhashitva/bhash-openssl.git ../BhashOpenSSL
+          if ($LASTEXITCODE) { throw 'Could not clone the provider' }
+          git -C ../BhashOpenSSL checkout --detach 18440f1b720f8670badc5b864d1c0a89685ae1cb
+          if ($LASTEXITCODE) { throw 'Could not check out the pinned provider' }
+          New-Item -ItemType Directory -Force build | Out-Null
+          $env:BHASH_COMPILER_JAR = "$PWD/build/bhash-compiler.jar"
+          Invoke-WebRequest https://github.com/bhashitva/bhash/releases/download/bhash-0.34.0/bhash-compiler-0.34.0.jar -OutFile $env:BHASH_COMPILER_JAR
+          $env:PATH = (Join-Path $env:JAVA_HOME_25_X64 'bin') + ';' + $env:PATH
+          ./build.ps1
+          ./build.ps1 -ReuseProvider -ReuseSession -Test
+          python -m py_compile test.py
+          if ($LASTEXITCODE) { throw 'Python syntax check failed' }
+          python -u test.py
+          if ($LASTEXITCODE) { throw 'Loopback regression failed' }

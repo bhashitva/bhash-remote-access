@@ -1,11 +1,11 @@
-"""Exercise the Windows binaries against a loopback-only desktop fixture."""
+"""Windows loopback regression tests; never use a real desktop or paired keys."""
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import socket
 import subprocess
 import tempfile
 import time
-import threading
 
 
 def connect(port):
@@ -27,66 +27,139 @@ def receive(sock, size):
     return result
 
 
+def expect_no_desktop(desktop):
+    desktop.settimeout(.5)
+    try:
+        client, _ = desktop.accept()
+        client.close()
+        raise AssertionError("Unexpected connection to the desktop fixture")
+    except socket.timeout:
+        pass
+    finally:
+        desktop.settimeout(30)
+
+
+def expect_closed(sock, allow_reset=False):
+    try:
+        assert sock.recv(1) == b"", "Expected EOF"
+    except ConnectionResetError:
+        if not allow_reset:
+            raise
+
+
 def main():
     binary = Path("build/remote-test.exe").resolve()
+    assert binary.is_file(), "Build the test executable first"
     with tempfile.TemporaryDirectory() as tmp, socket.socket() as desktop:
         root = Path(tmp) / "pair"
         subprocess.run(["pwsh", "-NoProfile", "-File", "pair.ps1", "-Destination", str(root)], check=True)
         desktop.bind(("127.0.0.1", 43390))
         desktop.listen()
-        desktop.settimeout(20)
+        desktop.settimeout(30)
+        processes = []
 
-        def start(role):
-            return subprocess.Popen([str(binary), role, "127.0.0.1"], cwd=root / role)
+        def start(role, suffix=""):
+            log = Path(tmp) / f"{role}{suffix}.log"
+            with log.open("wb") as output:
+                child = subprocess.Popen([str(binary), role, "127.0.0.1"], cwd=root / role,
+                                         stdout=output, stderr=subprocess.STDOUT)
+            processes.append((child, log))
+            return child, log
 
-        pin = root / "home" / "peer.sha256"
-        original = pin.read_bytes()
-        pin.write_bytes(bytes(32))
-        home = start("home")
+        def wait_log(agent, message, count=1):
+            child, log = agent
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                output = log.read_text(encoding="utf-8", errors="replace")
+                if child.poll() is not None:
+                    raise AssertionError(f"Listener unexpectedly exited: {child.returncode}\n{output}")
+                if output.count(message) >= count:
+                    return
+                time.sleep(.05)
+            raise AssertionError(f"Missing log message {message!r}\n{output}")
+
+        def stop(agent):
+            child, _ = agent
+            if child.poll() is None:
+                child.terminate()
+                child.wait(15)
+
         try:
+            pin = root / "home" / "peer.sha256"
+            original = pin.read_bytes()
+            pin.write_bytes(bytes(32))
+            home = start("home", "-wrong-pin")
+            laptop = start("laptop")
+            wait_log(home, "Waiting for laptop.")
+            wait_log(laptop, "Connect Remote Desktop")
+
+            # Invalid relay preface and empty viewer probes must not consume the listeners.
             with connect(43489) as bad:
                 bad.sendall(b"invalid handshake")
-            laptop = start("laptop")
+            for _ in range(3):
+                with connect(43389):
+                    pass
+            wait_log(laptop, "Viewer disconnected or sent no data", 3)
+            expect_no_desktop(desktop)
+
+            # A failed authentication must not consume the laptop listener either.
             with connect(43389) as viewer:
                 viewer.sendall(b"unauthorized")
-                try:
-                    assert viewer.recv(1) == b""
-                except ConnectionResetError:
-                    pass
-            assert laptop.wait(30) != 0
-            desktop.settimeout(.3)
-            try:
-                desktop.accept()
-                raise AssertionError("An unpinned client reached the desktop")
-            except socket.timeout:
-                print("Wrong certificate pin rejected.")
-            home.terminate()
-            home.wait()
+                expect_closed(viewer, allow_reset=True)
+            wait_log(home, "Peer certificate pin mismatch.")
+            wait_log(laptop, "Laptop session failed")
+            expect_no_desktop(desktop)
+            stop(home)
             pin.write_bytes(original)
-            desktop.settimeout(20)
-            home = start("home")
-            with connect(43489):
-                pass
-            for size in (1, 65537, 1048576):
-                laptop = start("laptop")
-                with connect(43389) as viewer, desktop.accept()[0] as rdp:
-                    rdp.settimeout(8)
+            home = start("home", "-correct-pin")
+            wait_log(home, "Waiting for laptop.")
+            print("Empty probes ignored; wrong certificate pin rejected; laptop still running.")
+
+            # The exact same laptop process is reused, including after a rejected pin.
+            for index, size in enumerate((1, 65537, 1048576, 2097152), 1):
+                with connect(43389) as viewer:
                     data = os.urandom(size)
                     reply = os.urandom(size)
-                    thread = threading.Thread(target=viewer.sendall, args=(data,))
-                    thread.start()
-                    assert receive(rdp, size) == data
-                    thread.join()
-                    rdp.sendall(reply)
-                    assert receive(viewer, size) == reply
-                assert laptop.wait(30) == 0
-                print(f"Passed {size} bytes in each direction.")
+                    # RDP is client-initiated; the first byte opens the remote session.
+                    viewer.sendall(data[:1])
+                    with desktop.accept()[0] as rdp:
+                        viewer.settimeout(20)
+                        rdp.settimeout(20)
+                        for peer in (viewer, rdp):
+                            peer.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 32768)
+                            peer.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 32768)
+                        with ThreadPoolExecutor(max_workers=4) as pool:
+                            futures = (
+                                pool.submit(viewer.sendall, data[1:]),
+                                pool.submit(rdp.sendall, reply),
+                                pool.submit(receive, rdp, size),
+                                pool.submit(receive, viewer, size),
+                            )
+                            assert futures[2].result(30) == data
+                            assert futures[3].result(30) == reply
+                            futures[0].result(30)
+                            futures[1].result(30)
+                        # Alternate initiating a graceful shutdown from either side.
+                        initiator, other = (viewer, rdp) if index % 2 else (rdp, viewer)
+                        initiator.shutdown(socket.SHUT_WR)
+                        expect_closed(other)
+                        expect_closed(initiator)
+                wait_log(laptop, "Session closed.", index)
+                wait_log(home, "Session closed.", index)
+                print(f"Passed {size} simultaneous bytes each way and graceful shutdown.")
+
+            with connect(43389):
+                pass
+            wait_log(laptop, "Viewer disconnected or sent no data", 4)
+            expect_no_desktop(desktop)
+            assert laptop[0].poll() is None and home[0].poll() is None
+            print("Both session listeners remain available after every attempt.")
         finally:
-            home.terminate()
-            home.wait()
-            if 'laptop' in locals() and laptop.poll() is None:
-                laptop.terminate()
-                laptop.wait()
+            for agent in processes:
+                stop(agent)
+            for _, log in processes:
+                print(f"--- {log.name} ---")
+                print(log.read_text(encoding="utf-8", errors="replace"))
 
 
 if __name__ == "__main__":
