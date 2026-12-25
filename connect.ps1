@@ -46,8 +46,11 @@ try {
     do {
         $relay = Start-Process -FilePath $ssh -ArgumentList $options -NoNewWindow -PassThru
         while (!$relay.WaitForExit(500) -and !$endpoint.HasExited) {}
-        if ($endpoint.HasExited) { exit $endpoint.ExitCode }
-        if ($role -eq 'laptop') { throw 'The VPS connection closed. Check the SSH identity and host key.' }
+        if ($endpoint.HasExited) {
+            if ($endpoint.ExitCode) { Write-Warning "Remote Access listener exited (code $($endpoint.ExitCode))." }
+            exit $endpoint.ExitCode
+        }
+        if ($role -eq 'laptop') { throw "The VPS SSH relay exited (code $($relay.ExitCode)). Restart the launcher; check the SSH output above." }
         $relay.Dispose()
         $relay = $null
         Write-Warning 'VPS connection ended. Retrying in 15 seconds.'
