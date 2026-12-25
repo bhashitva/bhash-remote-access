@@ -1,0 +1,7 @@
+tls_step सत्यापनचरण wide 1
+wait_io सॉकेटप्रतीक्षा wide 3
+local_write स्थानीयलेखन wide 3
+local_read स्थानीयपठन wide 1
+tls_write सुरक्षितलेखन wide 2
+tls_read सुरक्षितपठन wide 1
+open_desktop डेस्कटॉपजोड़ो wide 1
