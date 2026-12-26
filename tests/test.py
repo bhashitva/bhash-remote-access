@@ -52,10 +52,32 @@ def expect_closed(sock, allow_reset=False):
             raise
 
 
+def check_vps_only(tmp):
+    """Reject direct addresses before reading credentials or opening a socket."""
+    binary = ROOT / "build/out/remote.exe"
+    for role in ("home", "laptop"):
+        for address in ("100.64.0.1", "192.168.1.1", "0.0.0.0", "127.0.0.2", "127.0.0.1:3390"):
+            result = subprocess.run([str(binary), role, address], cwd=tmp, capture_output=True, timeout=5)
+            assert result.returncode == 1 and b"Usage:" in result.stderr, (role, address, result.stderr)
+        # Existing startup tasks may still supply the exact loopback argument.
+        legacy = "127.0.0.1" if role == "home" else "127.0.0.1:43490"
+        for args in ([role], [role, legacy]):
+            result = subprocess.run([str(binary), *args], cwd=tmp, capture_output=True, timeout=5)
+            assert result.returncode == 1 and b"missing device credentials" in result.stderr
+
+    launcher = ROOT / "scripts/connect.ps1"
+    for args in (["-Mode", "direct"], ["-HomeAddress", "100.64.0.1"]):
+        result = subprocess.run(["pwsh", "-NoProfile", "-File", str(launcher), *args],
+                                cwd=tmp, capture_output=True, timeout=10)
+        assert result.returncode != 0 and args[0][1:].encode() in result.stderr
+    print("Only VPS loopback endpoints accepted, including existing startup commands.")
+
+
 def main():
     binary = ROOT / "build/out/remote-test.exe"
     assert binary.is_file(), "Build the test executable first"
     with tempfile.TemporaryDirectory() as tmp, socket.socket() as desktop:
+        check_vps_only(tmp)
         root = Path(tmp) / "pair"
         subprocess.run(["pwsh", "-NoProfile", "-File", str(ROOT / "scripts/pair.ps1"),
                         "-Destination", str(root)], check=True)
@@ -67,7 +89,7 @@ def main():
         def start(role, suffix=""):
             log = Path(tmp) / f"{role}{suffix}.log"
             with log.open("wb") as output:
-                child = subprocess.Popen([str(binary), role, "127.0.0.1"], cwd=root / role,
+                child = subprocess.Popen([str(binary), role], cwd=root / role,
                                          stdout=output, stderr=subprocess.STDOUT)
             processes.append((child, log))
             return child, log

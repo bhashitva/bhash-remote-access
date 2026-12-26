@@ -1,40 +1,44 @@
-# Connect a Windows laptop to your workstation
+# Install Bhash Remote Access over a VPS
 
-[हिंदी में पढ़ें](INSTALL.hi.md) · [Troubleshooting](DEBUGGING.md) · [Existing installation](UPGRADE.md)
+[हिंदी में पढ़ें](INSTALL.hi.md) · [VPS setup](GATEWAY.md) · [Troubleshooting](DEBUGGING.md) · [Upgrade an existing pair](UPGRADE.md)
 
-This guide uses the free [Tailscale Personal plan](https://tailscale.com/pricing) for two computers you own. It works behind a home router, including one with a changing public IP. You need an internet connection and an existing Windows installation that can host Remote Desktop. For an organization, check the network administrator's policy and the provider's terms.
-
-| Machine | What you need |
-| --- | --- |
-| Workstation (`home`) | Windows 10 or 11 x64 with Remote Desktop hosting, an account allowed to sign in remotely, and administrator access for setup |
-| Laptop (`laptop`) | Windows 10 or 11 x64, PowerShell 7, Tailscale and the built-in Remote Desktop client |
-
-Check **Settings → System → About → Windows specifications** on the workstation. Windows Pro, Enterprise and Education support incoming RDP. Windows Home can be the client only. With an eligible host, the steps below require no extra software purchase or VPS. [Microsoft's edition requirements](https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/clients/remote-desktop-allow-access)
+Use this guide for a new pair. You need a Windows workstation you control, a Windows laptop and a Linux VPS with administrator access. The workstation is called `home` and the RDP client is called `laptop`. Use the same pair throughout.
 
 ## 1. Prepare Windows
 
-On the workstation, open **Settings → System → Remote Desktop**, turn on Remote Desktop and keep Network Level Authentication enabled. Under **Remote Desktop users**, authorize the account you intend to use. Check that you know its password. A Windows Hello PIN is specific to the device.
+| Machine | Requirements |
+| --- | --- |
+| Workstation | Windows 10 or 11 x64 Pro, Enterprise or Education, administrator access for setup and a Windows account allowed to use RDP |
+| Laptop | Windows 10 or 11 x64, including Home, with Remote Desktop Connection (`mstsc.exe`) |
+| Both | [PowerShell 7](https://learn.microsoft.com/en-us/powershell/scripting/install/installing-powershell-on-windows), Windows OpenSSH Client and outbound access to the VPS SSH port |
 
-Keep the workstation awake while plugged in. Keep RDP firewall access limited to your intended networks. The agent uses loopback port 3389, so it needs no public RDP rule. Leave router port forwarding off.
-
-To recognize the workstation at the first connection, record its RDP certificate thumbprint locally. In an elevated PowerShell window on the workstation, run the following for the default Windows certificate.
+On both computers, check for `ssh.exe` and `ssh-keygen.exe`. If either is missing, install **OpenSSH Client** in Windows Optional Features or run the following in an administrator PowerShell window. [Microsoft OpenSSH instructions](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_install_firstuse)
 
 ```powershell
+Add-WindowsCapability -Online -Name OpenSSH.Client~~~~0.0.1.0
+```
+
+On the workstation, open **Settings → System → Remote Desktop**, enable Remote Desktop and keep Network Level Authentication enabled. Add the intended account under **Remote Desktop users**. Windows Home can be the client only. [Microsoft's host requirements](https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/clients/remote-desktop-allow-access)
+
+Keep the workstation awake when plugged in. The home agent connects to `127.0.0.1:3389`. Keep the router's inbound ports closed. You can check the local RDP listener and record the default Windows RDP certificate thumbprint in an elevated PowerShell window.
+
+```powershell
+Test-NetConnection 127.0.0.1 -Port 3389 -InformationLevel Quiet
 Get-ChildItem 'Cert:\LocalMachine\Remote Desktop' | Select-Object Subject, Thumbprint, NotAfter
 ```
 
-If the workstation uses a managed certificate, check the certificate assigned to the RDP listener with your administrator.
+Expect `True` from the first command. For a managed RDP certificate, obtain the assigned thumbprint from the administrator.
 
-## 2. Build on the workstation
+## 2. Build the connector
 
-Install [PowerShell 7](https://learn.microsoft.com/en-us/powershell/scripting/install/installing-powershell-on-windows) on both machines. Install these tools only on the build machine.
+Install these tools on the workstation only.
 
-- [Git for Windows](https://git-scm.com/install/windows) and an x64 [JDK](https://adoptium.net/temurin/releases/) such as Temurin 25. The build uses Java to run the Bhash compiler and native emitter.
-- [LLVM for Windows x64](https://github.com/llvm/llvm-project/releases) with `clang.exe` and `lld-link.exe` under `C:\Program Files\LLVM\bin`. For another location pass `-Llvm 'D:\LLVM\bin'` to the build script.
-- The standalone [Windows SDK](https://learn.microsoft.com/en-us/windows/apps/windows-sdk/downloads) with x64 desktop libraries. The build looks for `kernel32.lib` under the installed Windows Kits directory.
-- [Python 3](https://www.python.org/downloads/windows/) for the optional loopback test.
+- [Git for Windows](https://git-scm.com/install/windows) and an x64 [JDK](https://adoptium.net/temurin/releases/) such as Temurin 25.
+- [LLVM for Windows x64](https://github.com/llvm/llvm-project/releases) with `clang.exe` and `lld-link.exe` under `C:\Program Files\LLVM\bin`. For a different location pass `-Llvm 'D:\LLVM\bin'` to the build script.
+- The standalone [Windows SDK](https://learn.microsoft.com/en-us/windows/apps/windows-sdk/downloads) with x64 desktop libraries.
+- [Python 3](https://www.python.org/downloads/windows/) for the optional regression test.
 
-Open a new PowerShell 7 window in a writable folder. Run the commands from the same window so the repository stays the current directory.
+Open a new PowerShell 7 window in a writable directory. Run these commands as the Windows user who will own the home installation.
 
 ```powershell
 git --version
@@ -45,95 +49,97 @@ Set-Location bhash-remote-access
 Get-Item ./build/out/remote.exe
 ```
 
-The first build downloads Bhash 0.34.0, checks the compiler JAR against its SHA-256 digest and checks out the pinned BhashOpenSSL revision under `build/out/`. The script uses that directory on later builds. If PowerShell blocks a script, inspect the source and follow your computer's script policy.
+The script verifies the Bhash 0.34.0 compiler checksum, checks out the pinned BhashOpenSSL revision and builds the production executable. If your organization controls script execution, follow its approved signing process.
 
-To run the optional test, build both entry points and run the Python harness. It creates temporary keys, uses a simulated desktop and checks that both listeners survive failures.
+Optional local test for certificate rejection, reconnection and bidirectional transfers with a simulated desktop.
 
 ```powershell
 ./build/build.ps1 -Test
 python -u tests/test.py
 ```
 
-Look for `Both session listeners remain available after every attempt.` Only `remote.exe` is for installation. The test binary uses separate loopback ports.
+Use `build/out/remote.exe` for deployment. The regression fixture uses temporary certificates and separate ports.
 
-## 3. Pair the devices once
+## 3. Create the device pair and SSH keys
 
-From the checkout on the workstation, run the pairing script as the user who will run the home agent.
+From the repository root on the workstation, run this once. The script creates both roles and refuses to overwrite an existing pair.
 
 ```powershell
 ./scripts/pair.ps1
 Get-ChildItem "$env:LOCALAPPDATA\RemoteAccess" -Name
 ```
 
-The new directory contains `home` and `laptop`. Each has a different private key and a fingerprint of the other device's certificate. The script refuses to overwrite an existing pair. Use the [upgrade guide](UPGRADE.md) for an existing installation.
+The `home` and `laptop` folders contain different private keys, a shared CA certificate and a fingerprint of the other device's certificate. Record the expiration date. Transfer **only the laptop folder** to `%LOCALAPPDATA%\RemoteAccess\laptop` on the laptop using an encrypted drive or a private transfer. Verify the copy before removing the extra laptop folder from the workstation and transfer medium. Keep both folders private and outside Git and cloud sync.
 
-Transfer **only the laptop folder** to `%LOCALAPPDATA%\RemoteAccess\laptop` on the laptop. Use an encrypted removable drive or another private transfer you control. Keep the folders outside the repository and cloud sync. Limit access to the intended user because `device.key` is stored unencrypted. After verifying the transfer, remove the extra laptop copy from the workstation and the transfer medium.
-
-Check the file names on the laptop without displaying their contents.
-
-```powershell
-Get-ChildItem "$env:LOCALAPPDATA\RemoteAccess\laptop" -Name
-```
-
-On the workstation, substitute `home` for `laptop`. Expect `role`, `remote.exe`, `connect.ps1`, `ca.der`, `device.der`, `device.key` and `peer.sha256`. Record the expiry date printed by the pairing script. Renew both sides together before the one-year expiry. If the laptop is lost, stop the home agent, revoke the laptop's network access and replace both device folders with a fresh pair.
-
-## 4. Join the private network
-
-Install [Tailscale for Windows](https://tailscale.com/download/windows) on both computers. Sign in to the same private network (tailnet) and confirm that both machines are online. Run the following on each device and record the two different IPv4 addresses.
-
-```powershell
-& "$env:ProgramFiles\Tailscale\tailscale.exe" ip -4
-```
-
-The home address will be in `100.64.0.0/10`. Use that address for the laptop command. If your tailnet uses custom access rules, allow the laptop to reach the workstation on TCP 43489.
-
-If the workstation firewall blocks the connector, use an elevated PowerShell 7 window on the workstation. Replace the example addresses with the actual Tailscale addresses. This rule permits only the laptop, the home Tailscale address and the installed connector.
-
-```powershell
-$homeIp = '100.90.10.20'
-$laptopIp = '100.90.10.21'
-$agent = "$env:LOCALAPPDATA\RemoteAccess\home\remote.exe"
-New-NetFirewallRule -DisplayName 'Bhash Remote Access from my laptop' -Direction Inbound `
-    -Action Allow -Program $agent -Protocol TCP -LocalPort 43489 `
-    -LocalAddress $homeIp -RemoteAddress $laptopIp
-```
-
-Use the actual installation path if the elevated prompt belongs to another administrator. For other firewall products, apply the same scope through the product's settings. Keep security protections enabled.
-
-## 5. Connect and sign in
-
-On the **workstation**, start the agent and leave the window open. You should see `Waiting for laptop.`
+Generate a separate SSH key on each machine. Use the first block on the **workstation** and the second on the **laptop**. Stop if `gateway_key` already exists. The SSH client uses batch mode, so a passphrase-protected key requires an unlocked SSH agent. If using an unattended key, restrict access to the device directory and apply the forwarding restrictions in the gateway guide.
 
 ```powershell
 Set-Location "$env:LOCALAPPDATA\RemoteAccess\home"
-./connect.ps1 -Mode Tailscale
+ssh-keygen.exe -t ed25519 -f .\gateway_key -C rdp-home
+ssh-keygen.exe -lf .\gateway_key.pub
 ```
-
-On the **laptop**, start the connector with the workstation's Tailscale address. Replace the example IP.
 
 ```powershell
 Set-Location "$env:LOCALAPPDATA\RemoteAccess\laptop"
-./connect.ps1 -Mode Tailscale -HomeAddress 100.90.10.20
+ssh-keygen.exe -t ed25519 -f .\gateway_key -C rdp-laptop
+ssh-keygen.exe -lf .\gateway_key.pub
 ```
 
-When the laptop shows `Connect Remote Desktop to 127.0.0.1:43389.`, open a second laptop window.
+Only `gateway_key.pub` goes to the VPS. The private files `device.key` and `gateway_key` stay on their respective computers.
+
+## 4. Configure the VPS
+
+Follow the [step-by-step gateway guide](GATEWAY.md) to create the Ubuntu SSH accounts, install the public keys, limit forwarding, and pin the VPS host key on both Windows computers. Then return here.
+
+Each device directory should contain `role`, `remote.exe`, `connect.ps1`, `device.der`, `device.key`, `ca.der`, `peer.sha256`, `gateway_key` and `known_hosts`. The public `gateway_key.pub` may also be present. Use `Get-ChildItem -Name` to check file names.
+
+## 5. Start the workstation and laptop
+
+On the **workstation**, start the launcher and leave its window open. Expect `Waiting for laptop.`
 
 ```powershell
+Set-Location "$env:LOCALAPPDATA\RemoteAccess\home"
+.\connect.ps1
+```
+
+On the **VPS**, verify that the home SSH session opened the reverse forward. Expect `127.0.0.1:43489`.
+
+```bash
+sudo ss -ltnp 'sport = :43489'
+```
+
+On the **laptop**, start the connector in PowerShell 7. Leave the window open.
+
+```powershell
+Set-Location "$env:LOCALAPPDATA\RemoteAccess\laptop"
+.\connect.ps1
+```
+
+Both launchers read the single verified VPS entry in `known_hosts`. For an explicit address and port, use `.\connect.ps1 -Gateway gateway.example.org -Port 2222` with the actual values from that entry. Existing commands with `-Mode VPS` still work.
+
+The workstation retries a disconnected SSH relay. If the laptop SSH process exits, restart its launcher. Use Ctrl+C to stop either manual launcher.
+
+## 6. Open Remote Desktop
+
+On the laptop, wait for `Connect Remote Desktop to 127.0.0.1:43389.` In a second PowerShell window, check the two local listeners and open RDP.
+
+```powershell
+Get-NetTCPConnection -State Listen -LocalPort 43389,43490 | Select-Object LocalAddress,LocalPort
 mstsc.exe /v:127.0.0.1:43389 /prompt
 ```
 
-Compare the certificate thumbprint shown by Remote Desktop with the one recorded on the workstation. Stop if it differs. Sign in with the workstation account. For a Microsoft account, try `MicrosoftAccount\you@example.com` and the account password. For a local account, use `WORKSTATION\username`.
+Port 43389 belongs to the laptop connector. Port 43490 belongs to its SSH forward. Check the RDP certificate against the workstation thumbprint from step 1 before accepting it. Sign in with the workstation account, such as `WORKSTATION\username` or `MicrosoftAccount\you@example.com`, and its password. The Windows Hello PIN is device-specific.
 
-`Bhash tunnel #1 connected` confirms a tunnel. The Windows desktop confirms sign-in. Remote Desktop can close one tunnel and open another during the same sign-in. Leave the connector open and use Ctrl+C to stop manual launchers when finished.
+`Bhash tunnel #1 connected` confirms the encrypted tunnel. The desktop appearing confirms Windows sign-in. A single sign-in can open a second tunnel. Test from a different network before traveling.
 
-## 6. Access after a restart
+## 7. Start the home launcher after reboot
 
-For access before anyone signs in, enable [Run unattended](https://tailscale.com/docs/how-to/run-unattended) under Tailscale **Preferences** on the workstation. Then configure the home agent separately.
+For pre-sign-in access, first confirm that the home SSH key works in batch mode without an interactive prompt. A key that needs an agent unlocked after sign-in cannot start unattended. Keep the workstation on a network that connects before login.
 
-1. In Task Scheduler choose **Create Task**. Use the account that owns the home folder. Select **Run whether user is logged on or not** and keep the default privilege level.
-2. Add an **At startup** trigger with a short delay for network startup. Choose **Start a program**. For the program, use the absolute path returned by `(Get-Command pwsh).Source`.
-3. Set arguments to `-NoProfile -File "C:\Users\YOURNAME\AppData\Local\RemoteAccess\home\connect.ps1" -Mode Tailscale`. Replace the path with the actual one from `(Resolve-Path "$env:LOCALAPPDATA\RemoteAccess\home\connect.ps1").Path`. Set **Start in** to the same home folder without the filename.
-4. In **Settings**, allow restart on failure and clear the time limit for stopping a long-running task. Save the task and enter the Windows account credentials in the Windows prompt if requested.
-5. Stop the manual home agent before testing the task. Restart the workstation and leave it at the sign-in screen. From the laptop on another network, repeat only the laptop commands in step 5. Confirm that the desktop opens and that you can reconnect after disconnecting.
+1. Stop the manual home launcher. In **Task Scheduler → Create Task**, use the Windows account that owns the home directory. Select **Run whether user is logged on or not**. Use the account's normal privileges and allow network access.
+2. Add an **At startup** trigger with a short delay. In **Actions → Start a program**, use the absolute path from `(Get-Command pwsh).Source`.
+3. For arguments use `-NoProfile -File "C:\Users\YOURNAME\AppData\Local\RemoteAccess\home\connect.ps1"`. Substitute the actual path from `(Resolve-Path "$env:LOCALAPPDATA\RemoteAccess\home\connect.ps1").Path`. Set **Start in** to the home directory.
+4. Enable restart on failure, remove the execution time limit and select **Do not start a new instance**. Save the task and enter the account credentials in the Windows prompt if required.
+5. Run the task once, verify the VPS listener, then restart the workstation and leave it at the sign-in screen. Repeat only the laptop steps in sections 5 and 6.
 
-If you have an existing private SSH server, the [optional gateway guide](GATEWAY.md) describes the alternative transport. Use one mode at a time.
+Use the [troubleshooting guide](DEBUGGING.md) for failures. For renewal or a lost device, see [upgrades and key replacement](UPGRADE.md).
