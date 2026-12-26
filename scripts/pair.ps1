@@ -1,7 +1,7 @@
 param([string]$Destination = "$env:LOCALAPPDATA/RemoteAccess")
 $ErrorActionPreference = 'Stop'
 if (Test-Path -LiteralPath $Destination) { throw 'Choose a new directory for this device pair.' }
-$binary = (Resolve-Path "$PSScriptRoot/build/remote.exe").Path
+$binary = (Resolve-Path "$PSScriptRoot/../build/out/remote.exe").Path
 $root = (New-Item -ItemType Directory -Path $Destination).FullName
 $now = [DateTimeOffset]::UtcNow
 $start = $now.AddDays(-1)

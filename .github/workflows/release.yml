@@ -26,19 +26,11 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          git clone https://github.com/bhashitva/bhash-openssl.git ../BhashOpenSSL
-          if ($LASTEXITCODE) { throw 'Could not clone the provider' }
-          git -C ../BhashOpenSSL checkout --detach 18440f1b720f8670badc5b864d1c0a89685ae1cb
-          if ($LASTEXITCODE) { throw 'Could not check out the pinned provider' }
-          New-Item -ItemType Directory -Force build | Out-Null
-          $env:BHASH_COMPILER_JAR = "$PWD/build/bhash-compiler.jar"
-          Invoke-WebRequest https://github.com/bhashitva/bhash/releases/download/bhash-0.34.0/bhash-compiler-0.34.0.jar -OutFile $env:BHASH_COMPILER_JAR
           $env:PATH = (Join-Path $env:JAVA_HOME_25_X64 'bin') + ';' + $env:PATH
-          ./build.ps1
-          ./build.ps1 -ReuseProvider -ReuseSession -Test
-          python -m py_compile test.py
+          ./build/build.ps1 -Test
+          python -m py_compile tests/test.py
           if ($LASTEXITCODE) { throw 'Python syntax check failed' }
-          python -u test.py
+          python -u tests/test.py
           if ($LASTEXITCODE) { throw 'Loopback regression failed' }
       - name: Package production files and publish
         shell: pwsh
@@ -56,7 +48,8 @@ jobs:
           $stage = Join-Path $env:RUNNER_TEMP 'bhash-remote-release'
           New-Item -ItemType Directory -Path $stage | Out-Null
           # Explicit allowlist: never package paired device directories or test binaries.
-          Copy-Item build/remote.exe, connect.ps1, diagnose-laptop.ps1, README.md, DEBUGGING.md -Destination $stage
+          Copy-Item build/out/remote.exe, scripts/connect.ps1, scripts/diagnose-laptop.ps1, doc/DEBUGGING.md -Destination $stage
+          Copy-Item doc/UPGRADE.md -Destination "$stage/README.md"
           $zip = Join-Path $stage "bhash-remote-access-$tag-windows-x64.zip"
           Compress-Archive -LiteralPath @("$stage/remote.exe", "$stage/connect.ps1", "$stage/diagnose-laptop.ps1", "$stage/README.md", "$stage/DEBUGGING.md") -DestinationPath $zip
           $assets = @($zip, "$stage/remote.exe", "$stage/connect.ps1")
@@ -71,7 +64,7 @@ jobs:
               ''
               'For an existing installation, stop both connectors, extract the ZIP, and replace only remote.exe and connect.ps1 in each existing paired device folder. Keep all certificates, pins, role files, known_hosts and gateway keys unchanged. Restart the home connector first, then the laptop.'
               ''
-              'The connector now numbers Bhash tunnels separately from Windows desktop sessions. A local RDP socket reset closes the tunnel cleanly and leaves the connector ready for another connection.'
+              'The Windows connector uses Bhash for its entry points, socket transport, TLS integration and session loop. BhashOpenSSL authenticates both devices. Windows handles desktop sign-in.'
               ''
               'The ZIP contains the production executable, launcher, read-only laptop diagnostics and documentation. No pairing credentials or test executable are included. SHA256SUMS.txt lists hashes for the downloadable ZIP, executable and launcher.'
               ''

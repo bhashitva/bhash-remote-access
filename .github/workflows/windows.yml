@@ -22,17 +22,9 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          git clone https://github.com/bhashitva/bhash-openssl.git ../BhashOpenSSL
-          if ($LASTEXITCODE) { throw 'Could not clone the provider' }
-          git -C ../BhashOpenSSL checkout --detach 18440f1b720f8670badc5b864d1c0a89685ae1cb
-          if ($LASTEXITCODE) { throw 'Could not check out the pinned provider' }
-          New-Item -ItemType Directory -Force build | Out-Null
-          $env:BHASH_COMPILER_JAR = "$PWD/build/bhash-compiler.jar"
-          Invoke-WebRequest https://github.com/bhashitva/bhash/releases/download/bhash-0.34.0/bhash-compiler-0.34.0.jar -OutFile $env:BHASH_COMPILER_JAR
           $env:PATH = (Join-Path $env:JAVA_HOME_25_X64 'bin') + ';' + $env:PATH
-          ./build.ps1
-          ./build.ps1 -ReuseProvider -ReuseSession -Test
-          python -m py_compile test.py
+          ./build/build.ps1 -Test
+          python -m py_compile tests/test.py
           if ($LASTEXITCODE) { throw 'Python syntax check failed' }
-          python -u test.py
+          python -u tests/test.py
           if ($LASTEXITCODE) { throw 'Loopback regression failed' }
