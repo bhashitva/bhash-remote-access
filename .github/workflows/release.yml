@@ -52,7 +52,7 @@ jobs:
           $docs = New-Item -ItemType Directory -Path "$stage/doc"
           $config = New-Item -ItemType Directory -Path "$stage/gateway"
           Copy-Item gateway/gateway.conf -Destination $config.FullName
-          foreach ($guide in 'INSTALL','GATEWAY','DEBUGGING','UPGRADE') {
+          foreach ($guide in 'INSTALL','GATEWAY','STARTUP','DEBUGGING','UPGRADE') {
               foreach ($suffix in '.md','.hi.md') {
                   Copy-Item "doc/$guide$suffix" -Destination $docs.FullName
               }

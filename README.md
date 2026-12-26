@@ -12,6 +12,7 @@ The same Bhash program runs on both computers. [BhashOpenSSL](https://github.com
 2. Follow the [gateway guide](doc/GATEWAY.md) to set up two forwarding-only SSH accounts, install their public keys and verify the server identity.
 3. Start `.\connect.ps1` in the workstation's `home` folder, then in the laptop's `laptop` folder. Each launcher reads its VPS address and SSH port from `known_hosts`.
 4. Open Remote Desktop on the laptop with `mstsc.exe /v:127.0.0.1:43389 /prompt`. Use the workstation's Windows credentials.
+5. For access after a reboot, [start the agent and VPS tunnel automatically](doc/STARTUP.md) on the workstation.
 
 The workstation needs Windows Pro, Enterprise or Education with incoming Remote Desktop enabled. The client can use Windows Home. The project requires no paid remote-access client. Your VPS provider may charge for hosting.
 
