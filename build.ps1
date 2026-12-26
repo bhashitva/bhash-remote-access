@@ -54,5 +54,8 @@ Run java @('-Dfile.encoding=UTF-8','--class-path',$Compiler,"$out/EmitStatic.jav
 Run $clang @('-O2','-c',"$out/session.ll",'-o',"$out/session.obj")
 }
 $name = 'remote'
-if ($Test) { $flags += '-DDESKTOP_PORT=43390'; $name = 'remote-test' }
+if ($Test) {
+    $flags += '-DDESKTOP_PORT=43390','-DHOME_PORT=43589','-DVIEWER_PORT=43590'
+    $name = 'remote-test'
+}
 Run $clang ($flags + @('-Wall','-Wextra','-Werror','-fuse-ld=lld','platform.c',"$out/session.obj") + $objects + @('-lkernel32','-lbcrypt','-lws2_32','-ladvapi32','-lcrypt32','-lshell32','-o',"$out/$name.exe"))

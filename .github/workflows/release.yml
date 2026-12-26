@@ -56,9 +56,9 @@ jobs:
           $stage = Join-Path $env:RUNNER_TEMP 'bhash-remote-release'
           New-Item -ItemType Directory -Path $stage | Out-Null
           # Explicit allowlist: never package paired device directories or test binaries.
-          Copy-Item build/remote.exe, connect.ps1, README.md, DEBUGGING.md -Destination $stage
+          Copy-Item build/remote.exe, connect.ps1, diagnose-laptop.ps1, README.md, DEBUGGING.md -Destination $stage
           $zip = Join-Path $stage "bhash-remote-access-$tag-windows-x64.zip"
-          Compress-Archive -LiteralPath @("$stage/remote.exe", "$stage/connect.ps1", "$stage/README.md", "$stage/DEBUGGING.md") -DestinationPath $zip
+          Compress-Archive -LiteralPath @("$stage/remote.exe", "$stage/connect.ps1", "$stage/diagnose-laptop.ps1", "$stage/README.md", "$stage/DEBUGGING.md") -DestinationPath $zip
           $assets = @($zip, "$stage/remote.exe", "$stage/connect.ps1")
           $checksums = Join-Path $stage 'SHA256SUMS.txt'
           $assets | ForEach-Object {
@@ -71,7 +71,9 @@ jobs:
               ''
               'For an existing installation, stop both connectors, extract the ZIP, and replace only remote.exe and connect.ps1 in each existing paired device folder. Keep all certificates, pins, role files, known_hosts and gateway keys unchanged. Restart the home connector first, then the laptop.'
               ''
-              'The ZIP contains only the production executable, launcher and documentation. No pairing credentials or test executable are included. SHA256SUMS.txt lists hashes for the downloadable ZIP, executable and launcher.'
+              'The connector now numbers Bhash tunnels separately from Windows desktop sessions. A local RDP socket reset closes the tunnel cleanly and leaves the connector ready for another connection.'
+              ''
+              'The ZIP contains the production executable, launcher, read-only laptop diagnostics and documentation. No pairing credentials or test executable are included. SHA256SUMS.txt lists hashes for the downloadable ZIP, executable and launcher.'
               ''
               'The regression suite uses a simulated desktop; actual Windows account sign-in and the live VPS must be verified separately.'
           ) | Set-Content -LiteralPath $notes -Encoding utf8

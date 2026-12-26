@@ -3,9 +3,13 @@ from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import socket
+import struct
 import subprocess
 import tempfile
 import time
+
+HOME_PORT = 43589
+VIEWER_PORT = 43590
 
 
 def connect(port):
@@ -94,20 +98,20 @@ def main():
             wait_log(laptop, "Connect Remote Desktop")
 
             # Invalid relay preface and empty viewer probes must not consume the listeners.
-            with connect(43489) as bad:
+            with connect(HOME_PORT) as bad:
                 bad.sendall(b"invalid handshake")
             for _ in range(3):
-                with connect(43389):
+                with connect(VIEWER_PORT):
                     pass
             wait_log(laptop, "Viewer disconnected or sent no data", 3)
             expect_no_desktop(desktop)
 
             # A failed authentication must not consume the laptop listener either.
-            with connect(43389) as viewer:
+            with connect(VIEWER_PORT) as viewer:
                 viewer.sendall(b"unauthorized")
                 expect_closed(viewer, allow_reset=True)
             wait_log(home, "Peer certificate pin mismatch.")
-            wait_log(laptop, "Laptop session failed")
+            wait_log(laptop, "Laptop Bhash tunnel #1 failed")
             expect_no_desktop(desktop)
             stop(home)
             pin.write_bytes(original)
@@ -115,9 +119,43 @@ def main():
             wait_log(home, "Waiting for laptop.")
             print("Empty probes ignored; wrong certificate pin rejected; laptop still running.")
 
+            # A viewer can reset its socket after negotiation, then reconnect immediately.
+            # The relay must send close_notify rather than leaving the home side at EOF.
+            with connect(VIEWER_PORT) as viewer:
+                viewer.sendall(b"first")
+                with desktop.accept()[0] as rdp:
+                    rdp.settimeout(10)
+                    assert receive(rdp, 5) == b"first"
+                    rdp.sendall(b"reply")
+                    assert receive(viewer, 5) == b"reply"
+                    viewer.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("HH", 1, 0))
+                    viewer.close()
+                    with connect(VIEWER_PORT) as retry:
+                        retry.sendall(b"retry")
+                        expect_closed(rdp)
+                        with desktop.accept()[0] as rdp2:
+                            rdp2.settimeout(10)
+                            assert receive(rdp2, 5) == b"retry"
+                            rdp2.sendall(b"ready")
+                            assert receive(retry, 5) == b"ready"
+                            retry.shutdown(socket.SHUT_WR)
+                            expect_closed(rdp2)
+                            expect_closed(retry)
+            wait_log(laptop, "Bhash tunnel #2 connected. Windows sign-in happens in Remote Desktop.")
+            wait_log(laptop, "Bhash tunnel #2 closed.")
+            wait_log(laptop, "Bhash tunnel #3 closed.")
+            wait_log(home, "Bhash tunnel #1 connected. Windows RDP is reachable.")
+            wait_log(home, "Bhash tunnel #1 closed.")
+            wait_log(home, "Bhash tunnel #2 closed.")
+            assert "failed (" not in home[1].read_text()
+            assert laptop[1].read_text().count("Laptop Bhash tunnel #") == 1
+            assert "Authenticated desktop session established" not in laptop[1].read_text()
+            assert laptop[1].read_text().count("Connect Remote Desktop") == 1
+            print("Viewer reset closed TLS cleanly; immediate retry succeeded.")
+
             # The exact same laptop process is reused, including after a rejected pin.
             for index, size in enumerate((1, 65537, 1048576, 2097152), 1):
-                with connect(43389) as viewer:
+                with connect(VIEWER_PORT) as viewer:
                     data = os.urandom(size)
                     reply = os.urandom(size)
                     # RDP is client-initiated; the first byte opens the remote session.
@@ -144,11 +182,11 @@ def main():
                         initiator.shutdown(socket.SHUT_WR)
                         expect_closed(other)
                         expect_closed(initiator)
-                wait_log(laptop, "Session closed.", index)
-                wait_log(home, "Session closed.", index)
+                wait_log(laptop, f"Bhash tunnel #{index + 3} closed.")
+                wait_log(home, f"Bhash tunnel #{index + 2} closed.")
                 print(f"Passed {size} simultaneous bytes each way and graceful shutdown.")
 
-            with connect(43389):
+            with connect(VIEWER_PORT):
                 pass
             wait_log(laptop, "Viewer disconnected or sent no data", 4)
             expect_no_desktop(desktop)
