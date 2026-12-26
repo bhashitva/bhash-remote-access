@@ -16,6 +16,12 @@
 #ifndef DESKTOP_PORT
 #define DESKTOP_PORT 3389
 #endif
+#ifndef HOME_PORT
+#define HOME_PORT 43489
+#endif
+#ifndef VIEWER_PORT
+#define VIEWER_PORT 43389
+#endif
 
 typedef struct {
     SOCKET network, local;
@@ -26,7 +32,8 @@ typedef struct {
     struct { uint64_t length; unsigned char list[32768]; } peer;
     uint64_t verification;
     int home, verified;
-    int preface_received, peer_closed;
+    int preface_received, peer_closed, viewer_hangup;
+    uint64_t from_desktop, to_desktop;
 
 
     ULONGLONG deadline;
@@ -210,22 +217,37 @@ int64_t open_desktop(Session *s) {
     return 1;
 }
 
+// MSTSC can abandon one TCP connection and immediately open another.
+// A viewer reset must still send an authenticated close to the home agent.
+static int64_t local_socket_error(Session *s, const char *operation, int error) {
+    if (!s->home && (error == WSAECONNRESET || error == WSAECONNABORTED ||
+                     (error == WSAEWOULDBLOCK && s->viewer_hangup))) {
+        puts("Remote Desktop closed its local connection. Closing the relay session.");
+        return -2;
+    }
+    return error == WSAEWOULDBLOCK ? 0 : socket_error(operation, error);
+}
+
 int64_t local_read(Session *s) {
     int n = recv(s->local, (char *)s->outgoing, sizeof(s->outgoing), 0);
     if (n == SOCKET_ERROR) {
         int error = WSAGetLastError();
-        return error == WSAEWOULDBLOCK ? 0 : socket_error("Local receive", error);
+        return local_socket_error(s, "Local receive", error);
     }
-    return n == 0 ? -2 : n;
+    if (!n) return -2;
+    s->from_desktop += (uint64_t)n;
+    return n;
 }
 
 int64_t local_write(Session *s, int64_t offset, int64_t count) {
     int n = send(s->local, (char *)s->incoming + offset, (int)count, 0);
     if (n == SOCKET_ERROR) {
         int error = WSAGetLastError();
-        return error == WSAEWOULDBLOCK ? 0 : socket_error("Local send", error);
+        return local_socket_error(s, "Local send", error);
     }
-    return n > 0 ? n : provider_error("Local send returned zero", n);
+    if (!n) return provider_error("Local send returned zero", n);
+    s->to_desktop += (uint64_t)n;
+    return n;
 }
 
 int64_t tls_read(Session *s) {
@@ -264,6 +286,13 @@ int64_t wait_io(Session *s, int64_t sending, int64_t receiving) {
             int error = 0, len = sizeof(error);
             if (getsockopt(fds[i].fd, SOL_SOCKET, SO_ERROR, (char *)&error, &len))
                 error = WSAGetLastError();
+            if (i == 1 && !s->home && !(fds[i].revents & POLLNVAL) &&
+                (error == WSAECONNRESET || error == WSAECONNABORTED ||
+                 (error == 0 && (fds[i].revents & POLLHUP)))) {
+                // SO_ERROR can consume the reset. Let recv drain any final bytes first.
+                s->viewer_hangup = 1;
+                continue;
+            }
             fprintf(stderr, "%s poll failed (events 0x%x, Winsock %d).\n",
                     i == 0 ? "Relay" : "Local", (unsigned short)fds[i].revents, error);
             return -1;
@@ -381,8 +410,8 @@ int main(int argc, char **argv) {
         fputs("Invalid or missing device credentials.\n", stderr);
         return 1;
     }
-    struct sockaddr_in remote = address(ip.s_addr, relay ? 43490 : 43489);
-    SOCKET listener = listen_on(home ? remote : address(htonl(INADDR_LOOPBACK), 43389));
+    struct sockaddr_in remote = address(ip.s_addr, relay ? 43490 : HOME_PORT);
+    SOCKET listener = listen_on(home ? remote : address(htonl(INADDR_LOOPBACK), VIEWER_PORT));
     if (listener == INVALID_SOCKET) {
         fputs("Could not bind the session listener.\n", stderr);
         return 1;
@@ -392,7 +421,8 @@ int main(int argc, char **argv) {
         // payload survives a failed authentication or a disconnected viewer.
         Session s = {.home = home, .local = INVALID_SOCKET, .network = INVALID_SOCKET};
         memcpy(s.pin, pin, sizeof(pin));
-        puts(home ? "Waiting for laptop." : "Connect Remote Desktop to 127.0.0.1:43389.");
+        if (home) puts("Waiting for laptop.");
+        else printf("Connect Remote Desktop to 127.0.0.1:%d.\n", VIEWER_PORT);
         SOCKET client = accept(listener, NULL, NULL);
         if (client == INVALID_SOCKET) {
             socket_error("Accept", WSAGetLastError());
@@ -416,6 +446,11 @@ int main(int argc, char **argv) {
         }
         int status = run(&s);
         if (status) {
+            SYSTEMTIME now;
+            GetLocalTime(&now);
+            fprintf(stderr, "%04u-%02u-%02u %02u:%02u:%02u.%03u from_local=%llu to_local=%llu\n",
+                    now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond, now.wMilliseconds,
+                    (unsigned long long)s.from_desktop, (unsigned long long)s.to_desktop);
             fprintf(stderr, "%s session failed (%d).\n", home ? "Home" : "Laptop", status);
         }
         if (s.tls) bhash_tls13_free(s.tls);
