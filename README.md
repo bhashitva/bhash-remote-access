@@ -1,6 +1,6 @@
 # Bhash Remote Access
 
-The Windows home agent and laptop connector accept one session at a time. The laptop connector listens on loopback port 43389 for Windows Remote Desktop and remains available for subsequent connections. Bhash controls session admission and data transfer. BhashOpenSSL verifies a private CA, the home DNS identity and the exact peer certificate on each side using TLS 1.3. The home agent then opens TCP 3389 on its own loopback address. Windows still requires the desktop account's credentials.
+The Windows home agent and laptop connector handle one Bhash tunnel at a time. The laptop connector listens on loopback port 43389 for Windows Remote Desktop and remains available for subsequent connections. Bhash controls session admission and data transfer. BhashOpenSSL verifies a private CA, the home DNS identity and the exact peer certificate on each side using TLS 1.3. The home agent then opens TCP 3389 on its own loopback address. Windows still requires the desktop account's credentials.
 
 ## Download and upgrade
 
@@ -44,9 +44,11 @@ Run from each device's own folder. The launcher reads the single pinned VPS addr
 
 If the laptop asks for a VPS address, follow the [laptop debugging guide](DEBUGGING.md). An earlier copy of the launcher requires the address explicitly.
 
-The home launcher retries disconnected SSH sessions. The laptop connector and its SSH relay remain active when a desktop session closes or fails, so you can reconnect without restarting the launcher. If the laptop SSH relay itself exits, restart the launcher. Stop the launcher using Ctrl+C. After a reboot, start the home launcher again.
+The home launcher retries disconnected SSH sessions. The laptop connector and its SSH relay remain active when a tunnel closes or fails, so you can reconnect without restarting the launcher. If the laptop SSH relay itself exits, restart the launcher. Stop the launcher using Ctrl+C. After a reboot, start the home launcher again if you use manual startup.
 
 ## Open the desktop
+
+`Bhash tunnel #1 connected` confirms that the devices authenticated. Windows sign-in happens in Remote Desktop. Remote Desktop may close the first tunnel and open a second one during a single sign-in. Each connector numbers its own tunnels, starting at 1 when it launches.
 
 On the laptop, use a second window to run `mstsc.exe /v:127.0.0.1:43389 /prompt`. To verify the listener without consuming a connection, run `Get-NetTCPConnection -LocalPort 43389 -State Listen`. Empty TCP probes are ignored before opening a remote desktop session. Verify the Windows RDP certificate against the home desktop before signing in. The Windows account may require its password instead of a Windows Hello PIN. Test from a separate network before traveling. Both modes work without a Fios port forward or a fixed public home IP.
 

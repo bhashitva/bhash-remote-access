@@ -111,7 +111,7 @@ def main():
                 viewer.sendall(b"unauthorized")
                 expect_closed(viewer, allow_reset=True)
             wait_log(home, "Peer certificate pin mismatch.")
-            wait_log(laptop, "Laptop session failed")
+            wait_log(laptop, "Laptop Bhash tunnel #1 failed")
             expect_no_desktop(desktop)
             stop(home)
             pin.write_bytes(original)
@@ -141,10 +141,16 @@ def main():
                             retry.shutdown(socket.SHUT_WR)
                             expect_closed(rdp2)
                             expect_closed(retry)
-            wait_log(laptop, "Session closed.", 2)
-            wait_log(home, "Session closed.", 2)
-            assert "Home session failed" not in home[1].read_text()
-            assert laptop[1].read_text().count("Laptop session failed") == 1
+            wait_log(laptop, "Bhash tunnel #2 connected. Windows sign-in happens in Remote Desktop.")
+            wait_log(laptop, "Bhash tunnel #2 closed.")
+            wait_log(laptop, "Bhash tunnel #3 closed.")
+            wait_log(home, "Bhash tunnel #1 connected. Windows RDP is reachable.")
+            wait_log(home, "Bhash tunnel #1 closed.")
+            wait_log(home, "Bhash tunnel #2 closed.")
+            assert "failed (" not in home[1].read_text()
+            assert laptop[1].read_text().count("Laptop Bhash tunnel #") == 1
+            assert "Authenticated desktop session established" not in laptop[1].read_text()
+            assert laptop[1].read_text().count("Connect Remote Desktop") == 1
             print("Viewer reset closed TLS cleanly; immediate retry succeeded.")
 
             # The exact same laptop process is reused, including after a rejected pin.
@@ -176,8 +182,8 @@ def main():
                         initiator.shutdown(socket.SHUT_WR)
                         expect_closed(other)
                         expect_closed(initiator)
-                wait_log(laptop, "Session closed.", index + 2)
-                wait_log(home, "Session closed.", index + 2)
+                wait_log(laptop, f"Bhash tunnel #{index + 3} closed.")
+                wait_log(home, f"Bhash tunnel #{index + 2} closed.")
                 print(f"Passed {size} simultaneous bytes each way and graceful shutdown.")
 
             with connect(VIEWER_PORT):

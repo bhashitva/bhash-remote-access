@@ -33,6 +33,7 @@ typedef struct {
     uint64_t verification;
     int home, verified;
     int preface_received, peer_closed, viewer_hangup;
+    unsigned long long tunnel_id;
     uint64_t from_desktop, to_desktop;
 
 
@@ -213,7 +214,8 @@ int64_t open_desktop(Session *s) {
         fprintf(stderr, "Could not connect to local desktop port %d.\n", DESKTOP_PORT);
         return -1;
     }
-    puts("Authenticated desktop session established.");
+    printf("Bhash tunnel #%llu connected. %s\n", s->tunnel_id,
+           s->home ? "Windows RDP is reachable." : "Windows sign-in happens in Remote Desktop.");
     return 1;
 }
 
@@ -222,7 +224,7 @@ int64_t open_desktop(Session *s) {
 static int64_t local_socket_error(Session *s, const char *operation, int error) {
     if (!s->home && (error == WSAECONNRESET || error == WSAECONNABORTED ||
                      (error == WSAEWOULDBLOCK && s->viewer_hangup))) {
-        puts("Remote Desktop closed its local connection. Closing the relay session.");
+        printf("Remote Desktop closed its local connection. Closing Bhash tunnel #%llu.\n", s->tunnel_id);
         return -2;
     }
     return error == WSAEWOULDBLOCK ? 0 : socket_error(operation, error);
@@ -387,7 +389,7 @@ static int run(Session *s) {
             if (ready < 0) { socket_error("TLS shutdown poll", WSAGetLastError()); return 4; }
             if (!ready) { fputs("TLS shutdown timed out.\n", stderr); return 4; }
         }
-        puts("Session closed.");
+        printf("Bhash tunnel #%llu closed.\n", s->tunnel_id);
     }
     return status;
 }
@@ -416,13 +418,14 @@ int main(int argc, char **argv) {
         fputs("Could not bind the session listener.\n", stderr);
         return 1;
     }
+    unsigned long long next_tunnel = 0;
+    if (home) puts("Waiting for laptop.");
+    else printf("Connect Remote Desktop to 127.0.0.1:%d.\n", VIEWER_PORT);
     for (;;) {
         // Use a new session for every accepted connection; no TLS state or buffered
         // payload survives a failed authentication or a disconnected viewer.
         Session s = {.home = home, .local = INVALID_SOCKET, .network = INVALID_SOCKET};
         memcpy(s.pin, pin, sizeof(pin));
-        if (home) puts("Waiting for laptop.");
-        else printf("Connect Remote Desktop to 127.0.0.1:%d.\n", VIEWER_PORT);
         SOCKET client = accept(listener, NULL, NULL);
         if (client == INVALID_SOCKET) {
             socket_error("Accept", WSAGetLastError());
@@ -444,6 +447,7 @@ int main(int argc, char **argv) {
             s.local = client;
             s.network = dial(remote);
         }
+        s.tunnel_id = ++next_tunnel;
         int status = run(&s);
         if (status) {
             SYSTEMTIME now;
@@ -451,7 +455,8 @@ int main(int argc, char **argv) {
             fprintf(stderr, "%04u-%02u-%02u %02u:%02u:%02u.%03u from_local=%llu to_local=%llu\n",
                     now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond, now.wMilliseconds,
                     (unsigned long long)s.from_desktop, (unsigned long long)s.to_desktop);
-            fprintf(stderr, "%s session failed (%d).\n", home ? "Home" : "Laptop", status);
+            fprintf(stderr, "%s Bhash tunnel #%llu failed (%d).\n",
+                    home ? "Home" : "Laptop", s.tunnel_id, status);
         }
         if (s.tls) bhash_tls13_free(s.tls);
         if (s.input) bhash_bio_free(s.input);
