@@ -48,10 +48,22 @@ jobs:
           $stage = Join-Path $env:RUNNER_TEMP 'bhash-remote-release'
           New-Item -ItemType Directory -Path $stage | Out-Null
           # Explicit allowlist: never package paired device directories or test binaries.
-          Copy-Item build/out/remote.exe, scripts/connect.ps1, scripts/diagnose-laptop.ps1, doc/DEBUGGING.md -Destination $stage
-          Copy-Item doc/UPGRADE.md -Destination "$stage/README.md"
+          Copy-Item build/out/remote.exe, scripts/connect.ps1, scripts/diagnose-laptop.ps1 -Destination $stage
+          $docs = New-Item -ItemType Directory -Path "$stage/doc"
+          $config = New-Item -ItemType Directory -Path "$stage/gateway"
+          Copy-Item gateway/gateway.conf -Destination $config.FullName
+          foreach ($guide in 'INSTALL','GATEWAY','DEBUGGING','UPGRADE') {
+              foreach ($suffix in '.md','.hi.md') {
+                  Copy-Item "doc/$guide$suffix" -Destination $docs.FullName
+              }
+          }
+          # The ZIP opens with upgrade instructions in both languages.
+          foreach ($suffix in '.md','.hi.md') {
+              $readme = (Get-Content "doc/UPGRADE$suffix" -Raw).Replace('](', '](doc/')
+              Set-Content "$stage/README$suffix" -Value $readme -Encoding utf8
+          }
           $zip = Join-Path $stage "bhash-remote-access-$tag-windows-x64.zip"
-          Compress-Archive -LiteralPath @("$stage/remote.exe", "$stage/connect.ps1", "$stage/diagnose-laptop.ps1", "$stage/README.md", "$stage/DEBUGGING.md") -DestinationPath $zip
+          Compress-Archive -LiteralPath @("$stage/remote.exe", "$stage/connect.ps1", "$stage/diagnose-laptop.ps1", "$stage/README.md", "$stage/README.hi.md", "$stage/doc", "$stage/gateway") -DestinationPath $zip
           $assets = @($zip, "$stage/remote.exe", "$stage/connect.ps1")
           $checksums = Join-Path $stage 'SHA256SUMS.txt'
           $assets | ForEach-Object {
@@ -66,7 +78,9 @@ jobs:
               ''
               'The Windows connector uses Bhash for its entry points, socket transport, TLS integration and session loop. BhashOpenSSL authenticates both devices. Windows handles desktop sign-in.'
               ''
-              'The ZIP contains the production executable, launcher, read-only laptop diagnostics and documentation. No pairing credentials or test executable are included. SHA256SUMS.txt lists hashes for the downloadable ZIP, executable and launcher.'
+              'The VPS launcher reads the verified gateway from known_hosts. Run .\connect.ps1 on the home PC and then on the laptop. Existing -Mode VPS commands continue to work.'
+              ''
+              'The ZIP contains the production executable, launcher, laptop diagnostics, OpenSSH configuration and English and Hindi guides. No pairing credentials or test executable are included. SHA256SUMS.txt lists hashes for the downloadable ZIP, executable and launcher.'
               ''
               'The regression suite uses a simulated desktop; actual Windows account sign-in and the live VPS must be verified separately.'
           ) | Set-Content -LiteralPath $notes -Encoding utf8

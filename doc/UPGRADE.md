@@ -1,10 +1,21 @@
-# Upgrade an existing Bhash Remote Access pair
+# Upgrade an existing VPS pair
 
-For a new installation, start with the [English guide](https://github.com/bhashitva/bhash-remote-access/blob/main/doc/INSTALL.md) or [हिंदी निर्देश](https://github.com/bhashitva/bhash-remote-access/blob/main/doc/INSTALL.hi.md). The release ZIP contains the production connector and scripts. Each pair needs its own device credentials.
+[हिंदी](UPGRADE.hi.md) · [New installation](INSTALL.md) · [VPS setup](GATEWAY.md) · [Troubleshooting](DEBUGGING.md)
 
-1. Download the Windows x64 ZIP and `SHA256SUMS.txt` from the same [release](https://github.com/bhashitva/bhash-remote-access/releases/latest). Run `Get-FileHash -Algorithm SHA256 -LiteralPath 'your-download.zip'` with the actual ZIP name. Compare the hash to the ZIP entry before extracting.
-2. Stop both launchers with Ctrl+C. If the workstation uses a scheduled task, stop it from Task Scheduler. Back up the current executable and launcher separately on each device.
-3. Copy only `remote.exe` and `connect.ps1` into each existing role directory. The default is `%LOCALAPPDATA%\RemoteAccess\home` or `%LOCALAPPDATA%\RemoteAccess\laptop`. Preserve `role`, the certificates, private key, peer fingerprint and any SSH files. The source build produces the executable at `build/out/remote.exe` and the launcher at `scripts/connect.ps1`.
-4. Start the home agent, then the laptop connector using your existing mode. Open `mstsc.exe /v:127.0.0.1:43389 /prompt` and verify the workstation certificate. If you need to roll back, stop both launchers and restore the backed-up files in their original folders.
+Use the same paired folders and gateway settings for a software update. The Windows x64 release ZIP contains the production connector, launcher, diagnostics and guides. Each device keeps its own credentials.
 
-See [troubleshooting](DEBUGGING.md) for the meaning of the tunnel messages. For an expired certificate or lost device, create a new pair on both machines.
+## Update both devices
+
+1. Download the ZIP and `SHA256SUMS.txt` from the same GitHub release. In the download directory run `Get-FileHash -Algorithm SHA256 -LiteralPath 'your-download.zip'` with the actual ZIP name. Compare the result with the ZIP entry before extracting.
+2. Close the RDP session. Stop both launchers with Ctrl+C. For a scheduled installation, stop the home task first and record its working directory. Back up the current `remote.exe` and `connect.ps1` on each computer.
+3. Copy the new `remote.exe` and `connect.ps1` into each existing role directory. The defaults are `%LOCALAPPDATA%\RemoteAccess\home` and `%LOCALAPPDATA%\RemoteAccess\laptop`. A source build supplies `build/out/remote.exe` and `scripts/connect.ps1`. If a task runs `remote.exe` directly, replace that executable in the task's directory.
+4. Keep `role`, `ca.der`, `device.der`, `device.key`, `peer.sha256`, `gateway_key` and `known_hosts`. Existing `-Mode VPS` commands and the startup command `remote.exe home 127.0.0.1` remain supported.
+5. Start the home task or `.\connect.ps1` in the home directory. Verify the reverse listener on the VPS. Run `.\connect.ps1` on the laptop, then `mstsc.exe /v:127.0.0.1:43389 /prompt`. Verify the workstation certificate before signing in.
+
+To roll back, stop both launchers and restore the backed-up files in their original directories. Restart the workstation side first.
+
+## Renew or replace credentials
+
+For expiring certificates, create a fresh pair in a new directory with `.\scripts\pair.ps1 -Destination "$env:LOCALAPPDATA\RemoteAccess-New"`. Transfer only the new laptop folder privately. Update both endpoints together and verify the connection before retiring the old pair. Keep the verified gateway settings and SSH keys for the same trusted devices.
+
+If a laptop is lost, stop the home agent and remove the lost device's public key from `rdp-laptop` on the VPS. Create a new pair and a new laptop SSH key. Follow the gateway guide to install the new public key. Start the home agent with the new pair only after the lost device is revoked.

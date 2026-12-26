@@ -1,30 +1,68 @@
-# Debugging a paired Windows laptop
+# Troubleshoot a VPS connection
 
-Keep the paired device directory private. From the Git checkout use `./scripts/connect.ps1` and `./scripts/diagnose-laptop.ps1`. From the extracted release ZIP use `./connect.ps1` and `./diagnose-laptop.ps1`. For example, in PowerShell 7 from the checkout, run these commands for a VPS connection.
+[हिंदी](DEBUGGING.hi.md) · [Installation](INSTALL.md) · [VPS setup](GATEWAY.md) · [Upgrade](UPGRADE.md)
+
+Check the three machines in order. Keep the private keys and the contents of the paired folders out of screenshots and support messages.
+
+## 1. Check the home agent
+
+In the workstation's `home` folder, confirm the `role` file says `home`. Check the local RDP listener and the agent. For a scheduled task, inspect its last result and any configured log. A manually started launcher reports to its console.
 
 ```powershell
-$device = "$env:LOCALAPPDATA/RemoteAccess/laptop"
-Get-ChildItem -LiteralPath $device -Name
-./scripts/connect.ps1 -Mode VPS -DeviceDirectory $device
+Get-Content .\role
+Get-NetTCPConnection -State Listen -LocalPort 3389,43489 | Select-Object LocalAddress,LocalPort
 ```
 
-Both modes need `role`, `remote.exe`, `device.der`, `device.key`, `ca.der` and `peer.sha256`. VPS mode also needs `gateway_key` and `known_hosts`. The role should be `laptop`. If files are missing, securely transfer the current laptop folder from the home PC. Running `scripts/pair.ps1` creates a new trust relationship and invalidates the existing pairing if you replace only one device.
+The agent listens on `127.0.0.1:43489`. If it is missing, start `.\connect.ps1` in the home folder or run the existing startup task. If port 3389 is missing, check Windows Remote Desktop in Settings. Keep the workstation awake.
 
-## Where the connection stops
+## 2. Check the gateway
 
-- **Address prompt** means the installed script may predate address detection. Use the checkout command above or supply `-Gateway` with the hostname or IP from the verified `known_hosts` entry. For a nonstandard SSH port, also supply `-Port`.
-- **SSH error** means the laptop needs to reach the VPS over SSH and authenticate with the dedicated relay key. Check the exact message in the launcher. Keep strict host checking enabled.
-- **Connect Remote Desktop** means the local listener is ready. Leave that window open and run `mstsc.exe /v:127.0.0.1:43389` in a second window. The laptop SSH forward should listen on loopback port 43490. The laptop's RDP listener uses 43389. Use `Get-NetTCPConnection -LocalPort 43389 -State Listen` to check it without opening a connection. A bare TCP probe is ignored by current builds; older builds may exit after it.
-- **Bhash tunnel #1 connected** means the devices authenticated over TLS. The number counts tunnel attempts in that connector process. Windows handles sign-in separately. A single Remote Desktop sign-in can open two consecutive tunnels, so a close followed by a new connection can be normal.
-- **Bhash tunnel #1 closed** means the encrypted connection ended cleanly. An RDP client can close its local socket and immediately open another one. The connector keeps listening. Check the Remote Desktop window or Windows session events to confirm a desktop sign-in.
-- **Bhash tunnel #1 failed (1)** indicates socket setup or credential loading failed. **(2)** indicates the TLS handshake or peer identity check failed. **(3)** indicates the home agent could not connect to its local RDP service. **(4)** indicates a transfer or shutdown error. Check the failed operation and Winsock or TLS/BIO result. Both agents keep listening after a tunnel failure.
+On the VPS, confirm the reverse listener and inspect recent SSH service events.
 
-For repeated status 4 errors, compare the laptop output with the home agent's console or redirected logs. Check whether the failure happened before or after the Windows prompt. A normal viewer disconnect can produce a clean close followed by a new tunnel number.
+```bash
+sudo ss -ltnp 'sport = :43489'
+sudo journalctl -u ssh -n 30 --no-pager
+```
 
-The Bhash connector records failure times as `unix_ms` (milliseconds since the Unix epoch). To compare a failure with Windows events, convert the value to local time with `[DateTimeOffset]::FromUnixTimeMilliseconds($unix_ms).LocalDateTime`.
+The VPS must show `127.0.0.1:43489` while the home launcher runs. If absent, check the `rdp-home` public key, the server's `PermitListen` rule and whether another instance already owns the port. For a rejected laptop forward, check the `rdp-laptop` public key and `PermitOpen` rule.
 
-For Windows sign-in, use the destination account name and password. The home agent must be running and the desktop awake. If you use the manual launcher, restart it after reboot with `./connect.ps1 -Mode VPS` from the installed home folder.
+## 3. Check the laptop
 
-For laptop-side diagnostics, run `./scripts/diagnose-laptop.ps1` from the checkout. It reports recent RDP client event IDs, numeric error codes, listener ports and the connector hash. Use `-Start` and `-End` to narrow the time range.
+Run these commands in the laptop's paired directory. Replace the example with the verified VPS hostname and SSH port.
 
-For the source build and loopback tests, see the [installation guide](https://github.com/bhashitva/bhash-remote-access/blob/main/doc/INSTALL.md). The test uses a simulated desktop. Use the production `build/out/remote.exe` for actual RDP access.
+```powershell
+Get-Content .\role
+Test-NetConnection gateway.example.org -Port 22
+ssh-keygen.exe -lf .\known_hosts
+Get-NetTCPConnection -State Listen -LocalPort 43389,43490 | Select-Object LocalAddress,LocalPort
+```
+
+The role should be `laptop`. Port 43389 is the viewer listener and 43490 is the SSH forward. A successful TCP probe to the VPS confirms only SSH reachability. Compare the host fingerprint to the one from the trusted VPS console before retrying.
+
+- **Gateway prompt** — check that `known_hosts` contains exactly one verified host. For a custom port use `[gateway.example.org]:2222`. You can also specify `.\connect.ps1 -Gateway gateway.example.org -Port 2222`.
+- **Permission denied (publickey)** — verify that the key matches the role's `authorized_keys` and that the SSH agent has unlocked a passphrase-protected key.
+- **Host key verification failed** — verify the VPS identity with the provider console. Keep strict checking enabled.
+- **Address already in use** — close the duplicate launcher or stop the existing task before starting a manual copy.
+- **Missing files** — check `role`, `remote.exe`, `connect.ps1`, `device.der`, `device.key`, `ca.der`, `peer.sha256`, `gateway_key` and `known_hosts`. Restore the matching backup. Running `pair.ps1` creates a new trust relationship for both devices.
+
+## 4. Interpret the tunnel and sign-in events
+
+| Message | Meaning and next check |
+| --- | --- |
+| `Bhash tunnel #1 connected` | The tunnel is established. Open `mstsc.exe /v:127.0.0.1:43389 /prompt` on the laptop. |
+| `Bhash tunnel #1 closed` | Clean closure. A single RDP sign-in can open a second tunnel. |
+| `failed (1)` | Check the local listener, SSH relay and credential files. |
+| `failed (2)` | Check the device certificates, expiry, clocks and peer fingerprints. |
+| `failed (3)` | Check the workstation's RDP service on loopback port 3389. |
+| `failed (4)` | Compare socket or TLS errors in both consoles. Check whether the SSH connection dropped during transfer or shutdown. |
+
+The connector records failure times as `unix_ms`. To compare a failure with Windows events, substitute the recorded number below.
+
+```powershell
+$unix_ms = 1798246255746
+[DateTimeOffset]::FromUnixTimeMilliseconds($unix_ms).LocalDateTime
+```
+
+For laptop diagnostics, run `.\scripts\diagnose-laptop.ps1` from the source checkout or `.\diagnose-laptop.ps1` from the release ZIP. It reports the connector hash, listener ports and recent RDP event IDs.
+
+On the **workstation**, use Event Viewer under **Applications and Services Logs → Microsoft → Windows → TerminalServices-LocalSessionManager → Operational**. Event 21 records a session logon and event 25 a reconnection. The home agent opens RDP through `127.0.0.1`, so Windows sees a local source. Compare the event time with the Bhash log. If Windows rejects credentials, use the workstation account and password and check the account's Remote Desktop permissions.
