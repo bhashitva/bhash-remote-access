@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import time
 
+ROOT = Path(__file__).resolve().parents[1]
 HOME_PORT = 43589
 VIEWER_PORT = 43590
 
@@ -52,11 +53,12 @@ def expect_closed(sock, allow_reset=False):
 
 
 def main():
-    binary = Path("build/remote-test.exe").resolve()
+    binary = ROOT / "build/out/remote-test.exe"
     assert binary.is_file(), "Build the test executable first"
     with tempfile.TemporaryDirectory() as tmp, socket.socket() as desktop:
         root = Path(tmp) / "pair"
-        subprocess.run(["pwsh", "-NoProfile", "-File", "pair.ps1", "-Destination", str(root)], check=True)
+        subprocess.run(["pwsh", "-NoProfile", "-File", str(ROOT / "scripts/pair.ps1"),
+                        "-Destination", str(root)], check=True)
         desktop.bind(("127.0.0.1", 43390))
         desktop.listen()
         desktop.settimeout(30)
