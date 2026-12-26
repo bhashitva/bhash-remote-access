@@ -1,0 +1,47 @@
+name: Build viewer-reset Windows executable
+
+on:
+  push:
+    branches: [build/rdp-viewer-reset-ddfe75e]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ddfe75e3128406e909bdd7054f6834c2e3804b7c
+          persist-credentials: false
+      - name: Build and test exact fix branch commit
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git clone https://github.com/bhashitva/bhash-openssl.git ../BhashOpenSSL
+          if ($LASTEXITCODE) { throw 'Could not clone provider' }
+          git -C ../BhashOpenSSL checkout --detach 18440f1b720f8670badc5b864d1c0a89685ae1cb
+          if ($LASTEXITCODE) { throw 'Could not check out provider' }
+          New-Item -ItemType Directory -Force build | Out-Null
+          $env:BHASH_COMPILER_JAR = "$PWD/build/bhash-compiler.jar"
+          Invoke-WebRequest https://github.com/bhashitva/bhash/releases/download/bhash-0.34.0/bhash-compiler-0.34.0.jar -OutFile $env:BHASH_COMPILER_JAR
+          $env:PATH = (Join-Path $env:JAVA_HOME_25_X64 'bin') + ';' + $env:PATH
+          ./build.ps1
+          ./build.ps1 -ReuseProvider -ReuseSession -Test
+          python -m py_compile test.py
+          if ($LASTEXITCODE) { throw 'Python syntax check failed' }
+          python -u test.py
+          if ($LASTEXITCODE) { throw 'Loopback regression failed' }
+          New-Item -ItemType Directory -Path viewer-reset-output | Out-Null
+          Copy-Item -LiteralPath build/remote.exe -Destination viewer-reset-output/remote.exe
+          $hash = (Get-FileHash -LiteralPath viewer-reset-output/remote.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  remote.exe" | Set-Content -LiteralPath viewer-reset-output/SHA256SUMS.txt -Encoding ascii
+          Write-Host "remote.exe SHA-256: $hash"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: remote-viewer-reset-ddfe75e-windows-x64
+          path: viewer-reset-output/
+          if-no-files-found: error
+          retention-days: 14
