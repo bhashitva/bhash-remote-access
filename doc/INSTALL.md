@@ -132,14 +132,8 @@ Port 43389 belongs to the laptop connector. Port 43490 belongs to its SSH forwar
 
 `Bhash tunnel #1 connected` confirms the encrypted tunnel. The desktop appearing confirms Windows sign-in. A single sign-in can open a second tunnel. Test from a different network before traveling.
 
-## 7. Start the home launcher after reboot
+## 7. Start the home agent and VPS tunnel after reboot
 
-For pre-sign-in access, first confirm that the home SSH key works in batch mode without an interactive prompt. A key that needs an agent unlocked after sign-in cannot start unattended. Keep the workstation on a network that connects before login.
-
-1. Stop the manual home launcher. In **Task Scheduler → Create Task**, use the Windows account that owns the home directory. Select **Run whether user is logged on or not**. Use the account's normal privileges and allow network access.
-2. Add an **At startup** trigger with a short delay. In **Actions → Start a program**, use the absolute path from `(Get-Command pwsh).Source`.
-3. For arguments use `-NoProfile -File "C:\Users\YOURNAME\AppData\Local\RemoteAccess\home\connect.ps1"`. Substitute the actual path from `(Resolve-Path "$env:LOCALAPPDATA\RemoteAccess\home\connect.ps1").Path`. Set **Start in** to the home directory.
-4. Enable restart on failure, remove the execution time limit and select **Do not start a new instance**. Save the task and enter the account credentials in the Windows prompt if required.
-5. Run the task once, verify the VPS listener, then restart the workstation and leave it at the sign-in screen. Repeat only the laptop steps in sections 5 and 6.
+Follow the [startup guide](STARTUP.md) to register two Windows tasks that run before sign-in. It covers the protected service folder, the SSH reverse forward, separate logs and the laptop test after reboot. Once the tasks are running, use only the laptop commands in steps 5 and 6.
 
 Use the [troubleshooting guide](DEBUGGING.md) for failures. For renewal or a lost device, see [upgrades and key replacement](UPGRADE.md).
